@@ -4,6 +4,8 @@
 
 Fig 1  ECE vs corruption severity, per dataset (RQ1)
 Fig 2  Change in ECE from temperature scaling vs severity, per dataset (RQ2)
+Fig 4  Risk-coverage curves, clean vs severity 5 (RQ3, RQ4): error rate among the cases the model keeps,
+       when it answers only its most confident ones. Mean over seeds (and corruption types).
 Fig 3  Reliability diagrams, clean vs severity 5, cross-entropy vs focal loss. ECE here is computed on the
        pooled predictions, so over- and underconfidence on different corruptions can cancel: it is lower
        than the per-corruption mean ECE in the results tables.
@@ -124,6 +126,37 @@ def reliability_figure():
     save(fig, "fig3_reliability")
 
 
+def risk_curve(groups, keys, prefix=""):
+    """Mean risk-coverage curve on a 0-100% coverage grid; each group of runs is averaged into one model."""
+    grid, out = np.linspace(0.01, 1, 100), []
+    for g in groups:
+        for k in keys:
+            p, y = np.mean([probs(r[prefix + k]) for r in g], 0), g[0]["test_labels"]
+            err = (p.argmax(1) != y)[np.argsort(-p.max(1), kind="stable")]
+            out.append((np.cumsum(err) / np.arange(1, len(y) + 1))[np.ceil(grid * len(y)).astype(int) - 1])
+    return grid * 100, np.mean(out, 0)
+
+
+def risk_coverage_figure():
+    fig, axes = plt.subplots(2, 4, figsize=(12.5, 6.2))
+    for col, (data, dname) in enumerate(DATASETS.items()):
+        for row, (keys, cond) in enumerate([(["test_logits"], "clean"),
+                                            ([f"c_{c}_5_logits" for c in SEVERITY], "severity 5")]):
+            ax = axes[row, col]
+            for method, prefix, label, colour, marker in SERIES:
+                rs = runs(data, method)
+                ax.plot(*risk_curve([[r] for r in rs], keys, prefix), color=colour, lw=1.8, label=label)
+            ax.plot(*risk_curve([runs(data, "ce")], keys), color=INK, lw=1.8, ls="--", label="Deep ensemble (5 × CE)")
+            ax.set_title(f"{dname}, {cond}", loc="left"); ax.set_xlim(0, 100); ax.set_ylim(bottom=0)
+            if row == 1: ax.set_xlabel("Coverage (% of cases answered)")
+            if col == 0: ax.set_ylabel("Error rate on answered cases")
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="upper center", ncol=5, bbox_to_anchor=(0.5, 1.0))
+    fig.suptitle("Selective prediction: answering only the most confident cases (lower curve = better)",
+                 x=0.01, y=1.04, ha="left", fontsize=11, color=INK)
+    fig.tight_layout(h_pad=2)
+    save(fig, "fig4_risk_coverage")
+
+
 if __name__ == "__main__":
     severity_figure(ece_curve, "ECE (lower is better)",
                     "Calibration error grows with corruption severity (mean of 5 seeds)", "fig1_ece_vs_severity")
@@ -131,3 +164,4 @@ if __name__ == "__main__":
                     "Effect of temperature scaling on calibration under corruption", "fig2_temp_scaling_effect",
                     zero_line=True)
     reliability_figure()
+    risk_coverage_figure()
